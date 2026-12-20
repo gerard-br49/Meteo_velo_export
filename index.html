@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Météo Itinéraire GPX — Vélo de Route</title>
+
+  <!-- Leaflet (Carte OpenStreetMap) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <!-- Chart.js (Graphique météo) -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+
+  <style>
+    :root {
+      --bg: #f4f6f9;
+      --card: #ffffff;
+      --text: #1e293b;
+      --muted: #64748b;
+      --primary: #0f766e;
+      --secondary: #334155;
+      --border: #e2e8f0;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 16px;
+    }
+    .container {
+      max-width: 1100px;
+      margin: 0 auto;
+      display: grid;
+      gap: 16px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 1.35rem;
+    }
+    .subtitle {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.92rem;
+    }
+    .controls {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 12px;
+      margin-top: 14px;
+      align-items: end;
+    }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 12px;
+    }
+    label {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 0.85rem;
+      font-weight: 600;
+    }
+    input, button {
+      padding: 9px 12px;
+      border-radius: 8px;
+      border: 1px solid #cbd5e1;
+      font-size: 0.92rem;
+      background: #fff;
+    }
+    button {
+      background: var(--primary);
+      color: #fff;
+      border: none;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.secondary {
+      background: var(--secondary);
+    }
+    button:hover:not(:disabled) {
+      opacity: 0.92;
+    }
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    .status {
+      margin-top: 10px;
+      font-size: 0.88rem;
+      color: var(--muted);
+      min-height: 20px;
+    }
+    .summary-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 0.92rem;
+      margin-bottom: 10px;
+    }
+    .badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .badge {
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: #f1f5f9;
+      font-weight: 600;
+      font-size: 0.85rem;
+    }
+    #map {
+      height: 400px;
+      width: 100%;
+      border-radius: 10px;
+    }
+    .chart-box {
+      position: relative;
+      height: 300px;
+      width: 100%;
+    }
+    /* Suppression du fond blanc / bordure par défaut de Leaflet sur les divIcon */
+    .wind-arrow-marker {
+      background: transparent !important;
+      border: none !important;
+    }
+    /* Impression propre en PDF */
+    @media print {
+      body {
+        background: #fff;
+        padding: 0;
+      }
+      .controls, .actions, .status, #gpxFile {
+        display: none !important;
+      }
+      .card {
+        border: none;
+        box-shadow: none;
+        break-inside: avoid;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="card">
+      <h1>Météo sur itinéraire GPX — Vélo de route</h1>
+      <p class="subtitle">Importez un fichier .gpx, choisissez votre départ et votre vitesse moyenne sur le plat.</p>
+
+      <div class="controls">
+        <label>
+          Fichier GPX
+          <input type="file" id="gpxFile" accept=".gpx,application/gpx+xml,text/xml" />
+        </label>
+        <label>
+          Date et heure de départ
+          <input type="datetime-local" id="startDateTime" />
+        </label>
+        <label>
+          Vitesse moyenne sur plat (km/h)
+          <input type="number" id="avgSpeed" value="26" min="8" max="50" step="0.5" />
+        </label>
+        <button id="analyzeBtn" type="button">Calculer la météo</button>
+      </div>
+
+      <div class="actions">
+        <button id="exportCsvBtn" class="secondary" type="button" disabled>Exporter CSV</button>
+        <button id="exportJsonBtn" class="secondary" type="button" disabled>Exporter JSON</button>
+        <button id="printBtn" class="secondary" type="button" disabled>Imprimer / PDF</button>
+        <button id="copySummaryBtn" class="secondary" type="button" disabled>Copier le résumé</button>
+      </div>
+
+      <div class="status" id="status"></div>
+    </div>
+
+    <div class="card" id="resultCard" style="display:none;">
+      <div class="summary-bar">
+        <strong id="selectedPointTitle">Point sélectionné</strong>
+        <div class="badges" id="selectedPointBadges"></div>
+      </div>
+      <div id="map"></div>
+    </div>
+
+    <div class="card" id="chartCard" style="display:none;">
+      <div class="chart-box">
+        <canvas id="weatherChart"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let map, routeLayerGroup, highlightMarker, weatherChart;
+    let weatherData = [];
+    let lastGpxText = null;
+
+    // Pré-remplir la date/heure actuelle arrondie à l'heure suivante
+    const now = new Date();
+    now.setMinutes(0, 0, 0);
+    now.setHours(now.getHours() + 1);
+    const pad = (n) => String(n).padStart(2, '0');
+    document.getElementById('startDateTime').value =
+      `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:00`;
+
+    // Écouteurs d'événements
+    document.getElementById('gpxFile').addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      lastGpxText = await file.text();
+      setStatus(`Fichier chargé : ${file.name}.`);
+      if (document.getElementById('startDateTime').value) {
+        runAnalysis();
+      }
+    });
+
+    document.getElementById('analyzeBtn').addEventListener('click', runAnalysis);
+    document.getElementById('exportCsvBtn').addEventListener('click', exportWeatherCsv);
+    document.getElementById('exportJsonBtn').addEventListener('click', exportWeatherJson);
+    document.getElementById('printBtn').addEventListener('click', () => window.print());
+    document.getElementById('copySummaryBtn').addEventListener('click', copyWeatherSummary);
+
+    function setStatus(msg) {
+      document.getElementById('status').textContent = msg;
+    }
+
+    function toRad(deg) {
+      return (deg * Math.PI) / 180;
+    }
+
+    function toDeg(rad) {
+      return (rad * 180) / Math.PI;
+    }
+
+    function haversineKm(lat1, lon1, lat2, lon2) {
+      const R = 6371;
+      const dLat = toRad(lat2 - lat1);
+      const dLon = toRad(lon2 - lon1);
+      const a =
+        Math.sin(dLat / 2) ** 2 +
+        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
+    function bearingDeg(lat1, lon1, lat2, lon2) {
+      const dLon = toRad(lon2 - lon1);
+      const y = Math.sin(dLon) * Math.cos(toRad(lat2));
+      const x =
+        Math.cos(toRad(lat1)) * Math.sin(toRad(lat2)) -
+        Math.sin(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.cos(dLon);
+      return (toDeg(Math.atan2(y, x)) + 360) % 360;
+    }
+
+    // Vent relatif par rapport au cap du cycliste (windFromDeg = direction d'où vient le vent)
+    function classifyWind(windFromDeg, routeBearingDeg) {
+      const rel = Math.cos(toRad(windFromDeg - routeBearingDeg));
+      if (rel > 0.5) return { label: 'Vent de face', color: '#dc2626' };
+      if (rel < -0.5) return { label: 'Vent de dos', color: '#16a34a' };
+      return { label: 'Vent latéral', color: '#d97706' };
+    }
+
+    function parseGpxSampled(gpxXmlText, startDate, flatSpeedKmh) {
+      const xml = new DOMParser().parseFromString(gpxXmlText, 'text/xml');
+      const nodes = [...xml.querySelectorAll('trkpt, rtept')];
+      const raw = nodes
+        .map((pt) => {
+          const lat = parseFloat(pt.getAttribute('lat'));
+          const lon = parseFloat(pt.getAttribute('lon'));
+          const eleNode = pt.querySelector('ele');
+          const ele = eleNode ? parseFloat(eleNode.textContent) : null;
+          return { lat, lon, ele: Number.isFinite(ele) ? ele : 0 };
+        })
+        .filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lon));
+
+      if (raw.length < 2) return [];
+
+      // Calcul distance totale pour adapter le pas d'échantillonnage (~35 points max)
+      let totalDist = 0;
+      for (let i = 1; i < raw.length; i++) {
+        totalDist += haversineKm(raw[i - 1].lat, raw[i - 1].lon, raw[i].lat, raw[i].lon);
+      }
+      const stepKm = Math.max(2, totalDist / 35);
+
+      const sampled = [];
+      let distKm = 0;
+      let elapsedHours = 0;
+      let lastSampleDist = 0;
+
+      for (let i = 0; i < raw.
